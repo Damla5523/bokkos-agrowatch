@@ -1,0 +1,3 @@
+farm_id,owner,farm_lat,farm_lon,camp_lat,camp_lon,distance_km,confidence
+BOK-001,MARKUS DALYOP,9.3016,8.98175,9.3097,8.98975,1.26,High-Res Trail + Thermal Corridor Match
+BOK-002,HANNATU PAM,9.3014,8.983,9.3095,8.991,1.26,High-Res Trail + Thermal Corridor Match

@@ -85,7 +85,7 @@ if st.session_state.auth_role == "farmer":
         st.session_state.auth_role = None
         st.rerun()
 
-    first_row = user_match.iloc(0)[0]
+    first_row = user_match.iloc[0][0]
     col1, col2 = st.columns([3, 1])
     col1.subheader(f"🏡 Welcome, {first_row['owner']}")
     if col2.button("🚪 Sign Out"):
@@ -96,7 +96,7 @@ if st.session_state.auth_role == "farmer":
     if len(user_match) > 1:
         fid_list = user_match["farm_id"].tolist()
         chosen = st.selectbox("Select Farm Plot:", fid_list)
-        farm = user_match[user_match["farm_id"] == chosen].iloc(0)[0]
+        farm = user_match[user_match["farm_id"] == chosen].iloc[0][0]
     else:
         farm = first_row
 
@@ -231,7 +231,7 @@ else:
                 ]
                 if match.empty:
                     st.error("❌ Account not found.")
-                elif hash_password(login_pw) != match.iloc(0)[0]["password_hash"]:
+                elif hash_password(login_pw) != match.iloc[0][0]["password_hash"]:
                     st.error("❌ Incorrect password.")
                 else:
                     st.session_state.auth_role = "farmer"

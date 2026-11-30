@@ -9,39 +9,66 @@ import hmac
 import re
 from streamlit_js_eval import get_geolocation
 
-st.set_page_config(page_title="Bokkos Agro-Watch", page_icon="🌾", layout="centered")
+st.set_page_config(
+    page_title="Bokkos Agro-Watch",
+    page_icon="🌾",
+    layout="centered"
+)
 
 ADMIN_PASSCODE = str(st.secrets.get("ADMIN_PASSCODE", "")).strip()
+ESRI_TILES = (
+    "https://arcgisonline.com"
+    "World_Imagery/MapServer/tile/{z}/{y}/{x}"
+)
 
 def hash_password(pw: str) -> str:
     return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
 
 def is_strong_password(pw: str):
     if len(pw) < 8:
-        return False, "Password must be at least 8 characters long."
+        return False, "Minimum 8 characters required."
     if not re.search(r"[A-Z]", pw):
-        return False, "Password must include at least 1 uppercase letter (A-Z)."
+        return False, "Include at least 1 uppercase letter (A-Z)."
     if not re.search(r"[a-z]", pw):
-        return False, "Password must include at least 1 lowercase letter (a-z)."
+        return False, "Include at least 1 lowercase letter (a-z)."
     if not re.search(r"[0-9]", pw):
-        return False, "Password must include at least 1 number (0-9)."
+        return False, "Include at least 1 number (0-9)."
     return True, ""
 
-# Initialize session navigation state
+def get_poly_coords(row):
+    raw_poly = str(row.get("polygon_json", "")).strip()
+    if raw_poly and raw_poly.lower() != "nan":
+        return json.loads(raw_poly)
+    return [
+        [float(row["c1_lat"]), float(row["c1_lon"])],
+        [float(row["c2_lat"]), float(row["c2_lon"])],
+        [float(row["c3_lat"]), float(row["c3_lon"])],
+        [float(row["c4_lat"]), float(row["c4_lon"])]
+    ]
+
 if "auth_role" not in st.session_state:
-    st.session_state.auth_role = None  # None, "farmer", or "admin"
+    st.session_state.auth_role = None
 if "farmer_login_id" not in st.session_state:
     st.session_state.farmer_login_id = ""
+if "walked_points" not in st.session_state:
+    st.session_state.walked_points = []
 
-# Load database
-df = pd.read_csv("farms.csv", dtype={"username": str, "phone": str, "password_hash": str})
+df = pd.read_csv(
+    "farms.csv",
+    dtype={"username": str, "phone": str, "password_hash": str}
+)
 df.columns = df.columns.str.strip().str.lower()
-for col, default in [("username", ""), ("phone", ""), ("password_hash", "Bokkos@2026")]:
+for col, default in [
+    ("username", ""),
+    ("phone", ""),
+    ("password_hash", "Bokkos@2026")
+]:
     if col not in df.columns:
         df[col] = default
-df["username"] = df["username"].fillna("").astype(str).str.strip().str.lower()
-df["phone"] = df["phone"].fillna("").astype(str).str.strip()
-df["password_hash"] = df["password_hash"].fillna("").astype(str).str.strip().apply(
+
+df["username"] = df["username"].fillna("").str.strip().str.lower()
+df["phone"] = df["phone"].fillna("").str.strip()
+df["password_hash"] = df["password_hash"].fillna("").str.strip().apply(
     lambda x: x if len(x) == 64 else hash_password(x)
 )
 
@@ -49,106 +76,112 @@ st.title("🌾 Bokkos Agro-Watch")
 st.caption("Overhead Satellite & GIS Farm Protection System")
 
 # =========================================================
-# VIEW 1: DEDICATED FARMER DASHBOARD (ONLY AFTER SIGN-IN)
+# SCREEN 1: DEDICATED FARMER DASHBOARD
 # =========================================================
 if st.session_state.auth_role == "farmer":
-    user_match = df[(df["username"] == st.session_state.farmer_login_id) | (df["phone"] == st.session_state.farmer_login_id)]
+    lid = st.session_state.farmer_login_id
+    user_match = df[(df["username"] == lid) | (df["phone"] == lid)]
     if user_match.empty:
         st.session_state.auth_role = None
         st.rerun()
 
-    top_l, top_r = st.columns([3, 1])
-    top_l.subheader(f"🏡 Welcome, {user_match.iloc[0]['owner']}")
-    if top_r.button("🚪 Sign Out"):
+    first_row = user_match.iloc(0)[0]
+    col1, col2 = st.columns([3, 1])
+    col1.subheader(f"🏡 Welcome, {first_row['owner']}")
+    if col2.button("🚪 Sign Out"):
         st.session_state.auth_role = None
         st.session_state.farmer_login_id = ""
         st.rerun()
 
     if len(user_match) > 1:
-        chosen_farm_id = st.selectbox("Select Your Farm Plot:", user_match["farm_id"].tolist())
-        farm = user_match[user_match["farm_id"] == chosen_farm_id].iloc
+        fid_list = user_match["farm_id"].tolist()
+        chosen = st.selectbox("Select Farm Plot:", fid_list)
+        farm = user_match[user_match["farm_id"] == chosen].iloc(0)[0]
     else:
-        farm = user_match.iloc[0]
+        farm = first_row
 
-    selected_id = farm["farm_id"]
-    st.write(f"**Farm ID:** {selected_id} | **Village:** {farm['village']} | **Crop:** {farm['crop']} | **Phone:** {farm['phone']}")
+    fid = farm["farm_id"]
+    st.write(
+        f"**Farm ID:** {fid} | **Village:** {farm['village']} | "
+        f"**Crop:** {farm['crop']} | **Phone:** {farm['phone']}"
+    )
 
     if str(farm["status"]).lower() == "green":
         st.success(f"✅ ALL CLEAR — Crops Healthy\n\n{farm['incident_info']}")
     else:
-        st.error(f"🚨 SATELLITE ALERT — Crop Health Drop Detected\n\n{farm['incident_info']}")
+        st.error(f"🚨 SATELLITE ALERT — Crop Drop\n\n{farm['incident_info']}")
 
-    if "polygon_json" in df.columns and pd.notna(farm.get("polygon_json")) and str(farm["polygon_json"]).strip() != "":
-        coords = json.loads(farm["polygon_json"])
-        c_lat = sum(p[0] for p in coords) / len(coords)
-        c_lon = sum(p[1] for p in coords) / len(coords)
-    else:
-        coords = [
-            [float(farm["c1_lat"]), float(farm["c1_lon"])],
-            [float(farm["c2_lat"]), float(farm["c2_lon"])],
-            [float(farm["c3_lat"]), float(farm["c3_lon"])],
-            [float(farm["c4_lat"]), float(farm["c4_lon"])]
-        ]
-        c_lat = (float(farm["c1_lat"]) + float(farm["c3_lat"])) / 2
-        c_lon = (float(farm["c1_lon"]) + float(farm["c3_lon"])) / 2
+    coords = get_poly_coords(farm)
+    c_lat = sum(pt[0] for pt in coords) / len(coords)
+    c_lon = sum(pt[1] for pt in coords) / len(coords)
 
     m = folium.Map(
         location=[c_lat, c_lon],
         zoom_start=16,
-        tiles="https://arcgisonline.com{z}/{y}/{x}",
+        tiles=ESRI_TILES,
         attr="Esri Satellite"
     )
-    folium.Polygon(locations=coords, color=farm["status"], fill=True, fill_opacity=0.45).add_to(m)
-    st.components.v1.html(m._repr_html_(), height=360)
+    folium.Polygon(
+        locations=coords,
+        color=farm["status"],
+        fill=True,
+        fill_opacity=0.45
+    ).add_to(m)
+    st.components.v1.html(m._repr_html_(), height=350)
 
     if st.button("🚨 Report Intrusion & Request Control Room Dispatch"):
-        st.warning(f"Priority alert sent to Bokkos Control Room for {selected_id} ({farm['owner']} - {farm['phone']}) at {datetime.datetime.now().strftime('%H:%M:%S')}!")
+        now_t = datetime.datetime.now().strftime("%H:%M:%S")
+        st.warning(
+            f"Priority dispatch alert sent for {fid} "
+            f"({farm['owner']} - {farm['phone']}) at {now_t}!"
+        )
 
     with st.expander("📸 Attach Field / Livestock Photo Evidence"):
         photo = st.camera_input("Snap geo-tagged evidence photo")
         if photo:
             os.makedirs("evidence", exist_ok=True)
-            img_path = f"evidence/{selected_id}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            img_path = f"evidence/{fid}_{ts}.jpg"
             with open(img_path, "wb") as f:
                 f.write(photo.getbuffer())
-            st.success(f"Evidence saved & linked to {selected_id}!")
+            st.success(f"Evidence saved & linked to {fid}!")
 
 # =========================================================
-# VIEW 2: DEDICATED OWNER CONTROL ROOM (ONLY AFTER ADMIN LOGIN)
+# SCREEN 2: DEDICATED OWNER CONTROL ROOM DASHBOARD
 # =========================================================
 elif st.session_state.auth_role == "admin":
-    top_l, top_r = st.columns([3, 1])
-    top_l.subheader("🛡️ Master Control Room Dashboard")
-    if top_r.button("🚪 Sign Out"):
+    col1, col2 = st.columns([3, 1])
+    col1.subheader("🛡️ Master Control Room Dashboard")
+    if col2.button("🚪 Sign Out"):
         st.session_state.auth_role = None
         st.rerun()
 
     st.success("All Registered Farms & Confidential Night-Camp Corridors")
-    st.dataframe(df[["farm_id", "owner", "username", "phone", "village", "crop", "status", "incident_info"]])
+    cols_show = [
+        "farm_id", "owner", "username", "phone",
+        "village", "crop", "status", "incident_info"
+    ]
+    st.dataframe(df[cols_show])
 
     ctrl_map = folium.Map(
         location=[9.302, 8.983],
         zoom_start=14,
-        tiles="https://arcgisonline.com{z}/{y}/{x}",
+        tiles=ESRI_TILES,
         attr="Esri Satellite"
     )
     for _, r in df.iterrows():
-        if "polygon_json" in df.columns and pd.notna(r.get("polygon_json")) and str(r["polygon_json"]).strip() != "":
-            poly_coords = json.loads(r["polygon_json"])
-        else:
-            poly_coords = [
-                [float(r["c1_lat"]), float(r["c1_lon"])],
-                [float(r["c2_lat"]), float(r["c2_lon"])],
-                [float(r["c3_lat"]), float(r["c3_lon"])],
-                [float(r["c4_lat"]), float(r["c4_lon"])]
-            ]
-        plot_color = "red" if str(r["status"]).lower() == "red" else "lime"
+        poly_coords = get_poly_coords(r)
+        p_color = "red" if str(r["status"]).lower() == "red" else "lime"
+        popup_txt = (
+            f"{r['farm_id']} | {r['owner']} ({r['phone']}) - "
+            f"{r['crop']} [{str(r['status']).upper()}]"
+        )
         folium.Polygon(
             locations=poly_coords,
-            color=plot_color,
+            color=p_color,
             fill=True,
             fill_opacity=0.45,
-            popup=f"{r['farm_id']} | {r['owner']} ({r['phone']}) - {r['crop']} [{r['status'].upper()}]"
+            popup=popup_txt
         ).add_to(ctrl_map)
 
     if os.path.exists("camps.csv"):
@@ -156,9 +189,15 @@ elif st.session_state.auth_role == "admin":
         st.write("**Traced Night-Camp Corridors (Confidential):**")
         st.dataframe(camps)
         for _, camp in camps.iterrows():
+            line_pts = [
+                [camp["farm_lat"], camp["farm_lon"]],
+                [camp["camp_lat"], camp["camp_lon"]]
+            ]
             folium.PolyLine(
-                [[camp["farm_lat"], camp["farm_lon"]], [camp["camp_lat"], camp["camp_lon"]]],
-                color="orange", weight=4, dash_array="8"
+                line_pts,
+                color="orange",
+                weight=4,
+                dash_array="8"
             ).add_to(ctrl_map)
             folium.Marker(
                 [camp["camp_lat"], camp["camp_lon"]],
@@ -169,21 +208,30 @@ elif st.session_state.auth_role == "admin":
     st.components.v1.html(ctrl_map._repr_html_(), height=400)
 
 # =========================================================
-# VIEW 3: PUBLIC LANDING PAGE (LOGIN / SIGN-UP / ADMIN ACCESS)
+# SCREEN 3: PUBLIC LANDING PAGE
 # =========================================================
 else:
-    tab1, tab2, tab3 = st.tabs(["🏡 Farmer Sign In", "➕ New Farmer Sign-Up", "🛡️ Control Room"])
+    mode = st.radio(
+        "Select Portal:",
+        ["🏡 Farmer Sign In", "➕ New Farmer Sign-Up", "🛡️ Control Room"],
+        horizontal=True
+    )
 
-    with tab1:
+    if mode == "🏡 Farmer Sign In":
         st.subheader("Farmer Portal — Sign In")
         with st.form("farmer_login_form"):
-            login_id = st.text_input("Username or Phone Number", placeholder="e.g., markus or 08031111111").strip().lower()
+            login_id = st.text_input(
+                "Username or Phone Number",
+                placeholder="e.g., markus or 08031111111"
+            ).strip().lower()
             login_pw = st.text_input("Password", type="password")
             if st.form_submit_button("🔓 Sign In to My Farm"):
-                user_match = df[(df["username"] == login_id) | (df["phone"] == login_id)]
-                if user_match.empty:
-                    st.error("❌ No farm account found with that Username or Phone Number.")
-                elif hash_password(login_pw) != str(user_match.iloc[0]["password_hash"]).strip():
+                match = df[
+                    (df["username"] == login_id) | (df["phone"] == login_id)
+                ]
+                if match.empty:
+                    st.error("❌ Account not found.")
+                elif hash_password(login_pw) != match.iloc(0)[0]["password_hash"]:
                     st.error("❌ Incorrect password.")
                 else:
                     st.session_state.auth_role = "farmer"
@@ -192,25 +240,35 @@ else:
 
         with st.expander("🔑 Forgot Password? Reset Here"):
             with st.form("reset_pw_form"):
-                rst_user = st.text_input("Registered Username").strip().lower()
-                rst_phone = st.text_input("Registered Phone Number").strip()
-                rst_village = st.text_input("Registered Village / Ward").strip().lower()
-                new_pw1 = st.text_input("New Strong Password (min 8 chars, Uppercase, Lowercase & Number)", type="password")
-                new_pw2 = st.text_input("Confirm New Password", type="password")
+                r_user = st.text_input("Registered Username").strip().lower()
+                r_phone = st.text_input("Registered Phone Number").strip()
+                r_vil = st.text_input("Registered Village / Ward").strip().lower()
+                npw1 = st.text_input(
+                    "New Strong Password (8+ chars, A-Z, a-z, 0-9)",
+                    type="password"
+                )
+                npw2 = st.text_input("Confirm New Password", type="password")
 
                 if st.form_submit_button("🔄 Reset My Password"):
-                    valid_npw, npw_msg = is_strong_password(new_pw1)
-                    match_idx = df[
-                        (df["username"] == rst_user) &
-                        (df["phone"] == rst_phone) &
-                        (df["village"].astype(str).str.strip().str.lower() == rst_village)
+                    ok_pw, msg_pw = is_strong_password(npw1)
+                    vil_col = df["village"].astype(str).str.strip().str.lower()
+                    idx = df[
+                        (df["username"] == r_user) &
+                        (df["phone"] == r_phone) &
+                        (vil_col == r_vil)
                     ].index
-                    if match_idx.empty:
-                        st.error("❌ Verification failed: Username, Phone Number, and Village do not match.")
-                    elif not valid_npw:
-                        st.error(f"Weak Password: {npw_msg}")
-                    elif new_pw1 != new_pw2:
-                        st.error("❌ Your two new passwords do not match.")
+                    if idx.empty:
+                        st.error("❌ Details do not match any registered farm.")
+                    elif not ok_pw:
+                        st.error(f"Weak Password: {msg_pw}")
+                    elif npw1 != npw2:
+                        st.error("❌ Passwords do not match.")
                     else:
-                        df.loc[match_idx, "password_hash"] = hash_password(new_pw1)
+                        df.loc[idx, "password_hash"] = hash_password(npw1)
+                        df.to_csv("farms.csv", index=False)
+                        st.success("✅ Password reset! Sign in above.")
+
+    elif mode == "➕ New Farmer Sign-Up":
+        st.subheader("New Farmer Sign-Up & Walk-Around Mapping")
+        gps_on = st.toggle("📡 Turn On Live Phone GPS", value=False)
 

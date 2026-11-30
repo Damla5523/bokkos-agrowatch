@@ -31,13 +31,16 @@ def is_strong_password(pw: str):
 st.title("🌾 Bokkos Agro-Watch")
 st.caption("Overhead Satellite & GIS Farm Protection System — Role-Secured Portal")
 
-df = pd.read_csv("farms.csv")
+df = pd.read_csv("farms.csv", dtype={"username": str, "phone": str, "password_hash": str})
 df.columns = df.columns.str.strip().str.lower()
-for col, default in [("username", ""), ("phone", ""), ("password_hash", hash_password("Bokkos@2026"))]:
+for col, default in [("username", ""), ("phone", ""), ("password_hash", "Bokkos@2026")]:
     if col not in df.columns:
         df[col] = default
-df["username"] = df["username"].astype(str).str.strip().str.lower()
-df["phone"] = df["phone"].astype(str).str.strip()
+df["username"] = df["username"].fillna("").astype(str).str.strip().str.lower()
+df["phone"] = df["phone"].fillna("").astype(str).str.strip()
+df["password_hash"] = df["password_hash"].fillna("").astype(str).str.strip().apply(
+    lambda x: x if len(x) == 64 else hash_password(x)
+)
 
 tab1, tab2, tab3 = st.tabs(["🏡 Farmer Login & Status", "➕ Farmer Sign-Up & Map Farm", "🛰️ Control Room Map"])
 
@@ -79,18 +82,18 @@ with tab1:
                 c_lon = sum(p[1] for p in coords) / len(coords)
             else:
                 coords = [
-                    [farm["c1_lat"], farm["c1_lon"]],
-                    [farm["c2_lat"], farm["c2_lon"]],
-                    [farm["c3_lat"], farm["c3_lon"]],
-                    [farm["c4_lat"], farm["c4_lon"]]
+                    [float(farm["c1_lat"]), float(farm["c1_lon"])],
+                    [float(farm["c2_lat"]), float(farm["c2_lon"])],
+                    [float(farm["c3_lat"]), float(farm["c3_lon"])],
+                    [float(farm["c4_lat"]), float(farm["c4_lon"])]
                 ]
-                c_lat = (farm["c1_lat"] + farm["c3_lat"]) / 2
-                c_lon = (farm["c1_lon"] + farm["c3_lon"]) / 2
+                c_lat = (float(farm["c1_lat"]) + float(farm["c3_lat"])) / 2
+                c_lon = (float(farm["c1_lon"]) + float(farm["c3_lon"])) / 2
 
             m = folium.Map(
                 location=[c_lat, c_lon],
                 zoom_start=16,
-                tiles="https://://arcgisonline.com{z}/{y}/{x}",
+                tiles="https://arcgisonline.com{z}/{y}/{x}",
                 attr="Esri Satellite"
             )
             folium.Polygon(locations=coords, color=farm["status"], fill=True, fill_opacity=0.45).add_to(m)
@@ -186,9 +189,4 @@ with tab2:
         crop = st.selectbox("Primary Crop", ["Irish Potatoes", "Maize", "Millet", "Vegetables", "Other"])
         pw_1 = st.text_input("Create Strong Password (min 8 chars, Uppercase, Lowercase & Number) *", type="password")
         pw_2 = st.text_input("Confirm Password *", type="password")
-
-        if st.form_submit_button("✅ Create Farmer Account & Save Farm"):
-            valid_pw, pw_msg = is_strong_password(pw_1)
-            if len(pts) < 3:
-                st.error("Please walk around your farm and capture at least 3 GPS boundary points first.")
 

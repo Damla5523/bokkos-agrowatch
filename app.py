@@ -58,7 +58,7 @@ if st.session_state.auth_role == "farmer":
         st.rerun()
 
     top_l, top_r = st.columns([3, 1])
-    top_l.subheader(f"🏡 Welcome, {user_match.iloc['owner']}")
+    top_l.subheader(f"🏡 Welcome, {user_match.iloc[0]['owner']}")
     if top_r.button("🚪 Sign Out"):
         st.session_state.auth_role = None
         st.session_state.farmer_login_id = ""
@@ -68,7 +68,7 @@ if st.session_state.auth_role == "farmer":
         chosen_farm_id = st.selectbox("Select Your Farm Plot:", user_match["farm_id"].tolist())
         farm = user_match[user_match["farm_id"] == chosen_farm_id].iloc
     else:
-        farm = user_match.iloc
+        farm = user_match.iloc[0]
 
     selected_id = farm["farm_id"]
     st.write(f"**Farm ID:** {selected_id} | **Village:** {farm['village']} | **Crop:** {farm['crop']} | **Phone:** {farm['phone']}")
@@ -80,8 +80,8 @@ if st.session_state.auth_role == "farmer":
 
     if "polygon_json" in df.columns and pd.notna(farm.get("polygon_json")) and str(farm["polygon_json"]).strip() != "":
         coords = json.loads(farm["polygon_json"])
-        c_lat = sum(p for p in coords) / len(coords)
-        c_lon = sum(p for p in coords) / len(coords)
+        c_lat = sum(p[0] for p in coords) / len(coords)
+        c_lon = sum(p[1] for p in coords) / len(coords)
     else:
         coords = [
             [float(farm["c1_lat"]), float(farm["c1_lon"])],
@@ -183,7 +183,7 @@ else:
                 user_match = df[(df["username"] == login_id) | (df["phone"] == login_id)]
                 if user_match.empty:
                     st.error("❌ No farm account found with that Username or Phone Number.")
-                elif hash_password(login_pw) != str(user_match.iloc["password_hash"]).strip():
+                elif hash_password(login_pw) != str(user_match.iloc[0]["password_hash"]).strip():
                     st.error("❌ Incorrect password.")
                 else:
                     st.session_state.auth_role = "farmer"

@@ -149,6 +149,66 @@ if st.session_state.auth_role == "farmer":
 # =========================================================
 # SCREEN 2: DEDICATED OWNER CONTROL ROOM DASHBOARD
 # =========================================================
+
+    with st.expander("➕ Register Another Farm Plot Under My Account"):
+        st.caption("Walk around your additional farm plot and capture at least 3 GPS boundary points.")
+        gps_add = st.toggle("📡 Turn On Live GPS for New Plot", value=False, key="gps_add_plot")
+        if gps_add:
+            loc2 = get_geolocation()
+            if loc2 and "coords" in loc2:
+                clat2 = loc2["coords"]["latitude"]
+                clon2 = loc2["coords"]["longitude"]
+                acc2 = loc2["coords"].get("accuracy", 0)
+                st.info(f"Live GPS: **{clat2:.6f}, {clon2:.6f}** (±{acc2:.0f}m)")
+                if st.button("📍 Capture Point for New Plot", key="cap_add_pt"):
+                    st.session_state.walked_points.append([clat2, clon2])
+                    st.success(f"Point #{len(st.session_state.walked_points)} saved!")
+            else:
+                st.warning("Allow Location Access in your phone browser.")
+
+        b1, b2 = st.columns(2)
+        if b1.button("↩️ Undo Point", key="undo_add_pt") and st.session_state.walked_points:
+            st.session_state.walked_points.pop()
+        if b2.button("🗑️ Clear Points", key="clr_add_pt"):
+            st.session_state.walked_points = []
+
+        new_pts = st.session_state.walked_points
+        st.write(f"**New Plot Points ({len(new_pts)}):** {new_pts}")
+
+        next_id = f"BOK-{len(df)+1:03d}"
+        with st.form("add_extra_farm_form"):
+            st.info(f"🆔 New Farm ID: **{next_id}** (Linked to {first_row['owner']})")
+            new_vil = st.text_input("Village / Ward for This Plot *", value=str(first_row["village"]))
+            new_crop = st.selectbox("Primary Crop for This Plot", ["Irish Potatoes", "Maize", "Millet", "Vegetables", "Other"], key="crop_add_plot")
+            if st.form_submit_button("✅ Save Additional Farm Plot"):
+                if len(new_pts) < 3:
+                    st.error("Capture at least 3 GPS points around this farm plot first.")
+                elif not new_vil.strip():
+                    st.error("Enter the Village / Ward for this plot.")
+                else:
+                    p0, p1, p2, plast = new_pts[0], new_pts[1], new_pts[2], new_pts[-1]
+                    extra_row = pd.DataFrame([{
+                        "farm_id": next_id,
+                        "owner": first_row["owner"],
+                        "village": new_vil.strip(),
+                        "crop": new_crop,
+                        "status": "green",
+                        "incident_info": f"Additional Plot ({len(new_pts)} pts)",
+                        "c1_lat": p0[0], "c1_lon": p0[1],
+                        "c2_lat": p1[0], "c2_lon": p1[1],
+                        "c3_lat": p2[0], "c3_lon": p2[1],
+                        "c4_lat": plast[0], "c4_lon": plast[1],
+                        "username": first_row["username"],
+                        "phone": first_row["phone"],
+                        "password_hash": first_row["password_hash"],
+                        "polygon_json": json.dumps(new_pts)
+                    }])
+                    df = pd.concat([df, extra_row], ignore_index=True)
+                    df.to_csv("farms.csv", index=False)
+                    st.session_state.walked_points = []
+                    st.success(f"🎉 Farm {next_id} added to your account!")
+                    st.rerun()
+
 elif st.session_state.auth_role == "admin":
     col1, col2 = st.columns([3, 1])
     col1.subheader("🛡️ Master Control Room Dashboard")

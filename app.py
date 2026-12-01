@@ -85,7 +85,7 @@ if st.session_state.auth_role == "farmer":
         st.session_state.auth_role = None
         st.rerun()
 
-    first_row = user_match.iloc[0][0]
+    first_row = user_match.iloc[0]
     col1, col2 = st.columns([3, 1])
     col1.subheader(f"🏡 Welcome, {first_row['owner']}")
     if col2.button("🚪 Sign Out"):
@@ -96,7 +96,7 @@ if st.session_state.auth_role == "farmer":
     if len(user_match) > 1:
         fid_list = user_match["farm_id"].tolist()
         chosen = st.selectbox("Select Farm Plot:", fid_list)
-        farm = user_match[user_match["farm_id"] == chosen].iloc[0][0]
+        farm = user_match[user_match["farm_id"] == chosen].iloc[0]
     else:
         farm = first_row
 
@@ -231,24 +231,125 @@ else:
                 ]
                 if match.empty:
                     st.error("❌ Account not found.")
-                elif hash_password(login_pw) != match.iloc[0][0]["password_hash"]:
+                elif hash_password(login_pw) != match.iloc[0]["password_hash"]:
                     st.error("❌ Incorrect password.")
                 else:
                     st.session_state.auth_role = "farmer"
                     st.session_state.farmer_login_id = login_id
                     st.rerun()
 
+
         with st.expander("🔑 Forgot Password? Reset Here"):
             with st.form("reset_pw_form"):
                 r_user = st.text_input("Registered Username").strip().lower()
                 r_phone = st.text_input("Registered Phone Number").strip()
                 r_vil = st.text_input("Registered Village / Ward").strip().lower()
-                npw1 = st.text_input(
-                    "New Strong Password (8+ chars, A-Z, a-z, 0-9)",
-                    type="password"
-                )
+                npw1 = st.text_input("New Strong Password (8+ chars, A-Z, a-z, 0-9)", type="password")
                 npw2 = st.text_input("Confirm New Password", type="password")
 
                 if st.form_submit_button("🔄 Reset My Password"):
                     ok_pw, msg_pw = is_strong_password(npw1)
                     vil_col = df["village"].astype(str).str.strip().str.lower()
+                    idx = df[(df["username"] == r_user) & (df["phone"] == r_phone) & (vil_col == r_vil)].index
+                    if idx.empty:
+                        st.error("❌ Details do not match any registered farm.")
+                    elif not ok_pw:
+                        st.error(f"Weak Password: {msg_pw}")
+                    elif npw1 != npw2:
+                        st.error("❌ Passwords do not match.")
+                    else:
+                        df.loc[idx, "password_hash"] = hash_password(npw1)
+                        df.to_csv("farms.csv", index=False)
+                        st.success("✅ Password reset! Sign in above.")
+
+    elif "Sign-Up" in mode:
+        st.subheader("New Farmer Sign-Up & Walk-Around Mapping")
+        gps_on = st.toggle("📡 Turn On Live Phone GPS", value=False)
+        if gps_on:
+            loc = get_geolocation()
+            if loc and "coords" in loc:
+                clat = loc["coords"]["latitude"]
+                clon = loc["coords"]["longitude"]
+                acc = loc["coords"].get("accuracy", 0)
+                st.info(f"Live GPS: **{clat:.6f}, {clon:.6f}** (±{acc:.0f}m)")
+                if st.button("📍 Capture Current GPS Point"):
+                    st.session_state.walked_points.append([clat, clon])
+                    st.success(f"Point #{len(st.session_state.walked_points)} saved!")
+            else:
+                st.warning("Allow Location Access in your phone browser.")
+
+        c1, c2 = st.columns(2)
+        if c1.button("↩️ Undo Last Point") and st.session_state.walked_points:
+            st.session_state.walked_points.pop()
+        if c2.button("🗑️ Clear All Points"):
+            st.session_state.walked_points = []
+
+        pts = st.session_state.walked_points
+        st.write(f"**Captured Boundary Points ({len(pts)}):** {pts}")
+
+        if len(pts) >= 3:
+            mid_lat = sum(p[0] for p in pts) / len(pts)
+            mid_lon = sum(p[1] for p in pts) / len(pts)
+            pmap = folium.Map(location=[mid_lat, mid_lon], zoom_start=17, tiles=ESRI_TILES, attr="Esri Satellite")
+            folium.Polygon(locations=pts, color="lime", fill=True, fill_opacity=0.4).add_to(pmap)
+            st.components.v1.html(pmap._repr_html_(), height=250)
+
+        auto_id = f"BOK-{len(df)+1:03d}"
+        with st.form("farmer_signup_form"):
+            st.info(f"🆔 Assigned Farm ID: **{auto_id}**")
+            owner = st.text_input("Full Name *")
+            uname = st.text_input("Choose Username *").strip().lower()
+            phone = st.text_input("Phone Number *").strip()
+            village = st.text_input("Village / Ward *")
+            crop = st.selectbox("Primary Crop", ["Irish Potatoes", "Maize", "Millet", "Vegetables", "Other"])
+            pw1 = st.text_input("Create Strong Password (8+ chars, A-Z, a-z, 0-9) *", type="password")
+            pw2 = st.text_input("Confirm Password *", type="password")
+
+            if st.form_submit_button("✅ Create Account & Open My Farm"):
+                ok_pw, msg_pw = is_strong_password(pw1)
+                if len(pts) < 3:
+                    st.error("Capture at least 3 GPS points around your farm.")
+                elif not owner.strip() or not uname or not phone or not village.strip():
+                    st.error("Fill in all required fields.")
+                elif " " in uname:
+                    st.error("Username cannot contain spaces.")
+                elif uname in df["username"].values:
+                    st.error("Username already taken.")
+                elif phone in df["phone"].values:
+                    st.error("Phone number already registered.")
+                elif not ok_pw:
+                    st.error(f"Weak Password: {msg_pw}")
+                elif pw1 != pw2:
+                    st.error("Passwords do not match.")
+                else:
+                    p0, p1, p2, plast = pts[0], pts[1], pts[2], pts[-1]
+                    new_row = pd.DataFrame([{
+                        "farm_id": auto_id, "owner": owner.strip(), "village": village.strip(), "crop": crop,
+                        "status": "green", "incident_info": f"Walked Perimeter ({len(pts)} pts)",
+                        "c1_lat": p0[0], "c1_lon": p0[1],
+                        "c2_lat": p1[0], "c2_lon": p1[1],
+                        "c3_lat": p2[0], "c3_lon": p2[1],
+                        "c4_lat": plast[0], "c4_lon": plast[1],
+                        "username": uname, "phone": phone,
+                        "password_hash": hash_password(pw1),
+                        "polygon_json": json.dumps(pts)
+                    }])
+                    df = pd.concat([df, new_row], ignore_index=True)
+                    df.to_csv("farms.csv", index=False)
+                    st.session_state.walked_points = []
+                    st.session_state.auth_role = "farmer"
+                    st.session_state.farmer_login_id = uname
+                    st.rerun()
+
+    else:
+        st.subheader("🛡️ System Owner Control Room")
+        with st.form("admin_login_form"):
+            admin_in = st.text_input("Private Control Room Password", type="password")
+            if st.form_submit_button("🔐 Unlock Control Room"):
+                if not ADMIN_PASSCODE:
+                    st.error("⚠️ ADMIN_PASSCODE not set in Streamlit Secrets.")
+                elif hmac.compare_digest(admin_in, ADMIN_PASSCODE):
+                    st.session_state.auth_role = "admin"
+                    st.rerun()
+                else:
+                    st.error("❌ Unauthorized Password.")

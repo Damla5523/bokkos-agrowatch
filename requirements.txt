@@ -3,4 +3,8 @@ pandas
 folium
 requests
 rasterio
-streamlit-js-evalst-gsheets-connection
+streamlit-js-eval
+pillow
+numpy
+gspread
+

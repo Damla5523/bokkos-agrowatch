@@ -251,24 +251,5 @@ else:
 
                 if st.form_submit_button("🔄 Reset My Password"):
                     ok_pw, msg_pw = is_strong_password(npw1)
-                    vil_col = df["village"].astype(str).str.strip().str.lower()
-                    idx = df[
-                        (df["username"] == r_user) &
-                        (df["phone"] == r_phone) &
-                        (vil_col == r_vil)
-                    ].index
-                    if idx.empty:
-                        st.error("❌ Details do not match any registered farm.")
-                    elif not ok_pw:
-                        st.error(f"Weak Password: {msg_pw}")
-                    elif npw1 != npw2:
-                        st.error("❌ Passwords do not match.")
-                    else:
-                        df.loc[idx, "password_hash"] = hash_password(npw1)
-                        df.to_csv("farms.csv", index=False)
-                        st.success("✅ Password reset! Sign in above.")
-
-    elif mode == "➕ New Farmer Sign-Up":
-        st.subheader("New Farmer Sign-Up & Walk-Around Mapping")
-        gps_on = st.toggle("📡 Turn On Live Phone GPS", value=False)
+                    vil_col = df["village"].astype(str).
 

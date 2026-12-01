@@ -35,6 +35,27 @@ def is_strong_password(pw: str):
         return False, "Include at least 1 number (0-9)."
     return True, ""
 
+from PIL import Image
+import numpy as np
+
+def analyze_cow_coat(pil_img):
+    img = pil_img.convert("RGB").resize((120, 120))
+    arr = np.array(img, dtype=float)
+    # Focus on center crop where the animal body sits
+    crop = arr[25:95, 20:100].reshape(-1, 3)
+    r, g, b = crop[:, 0], crop[:, 1], crop[:, 2]
+    brightness = (r + g + b) / 3.0
+    white_pct = int(np.mean(brightness > 175) * 100)
+    black_pct = int(np.mean(brightness < 70) * 100)
+    red_brown_pct = int(np.mean((brightness >= 70) & (brightness <= 175) & (r > b + 18)) * 100)
+    other_pct = max(0, 100 - white_pct - black_pct - red_brown_pct)
+    dominant = max(
+        [("White Fulani Coat", white_pct), ("Red/Brown Bororo Coat", red_brown_pct), ("Black/Dark Coat", black_pct), ("Grey/Mixed Coat", other_pct)],
+        key=lambda x: x[1]
+    )[0]
+    sig = f"{dominant} | White:{white_pct}% Red/Brown:{red_brown_pct}% Dark:{black_pct}%"
+    return sig
+
 def point_in_polygon(lat, lon, poly):
     inside = False
     n = len(poly)
@@ -448,6 +469,118 @@ elif st.session_state.auth_role == "admin":
                 fill_color=pg["color_hex"],
                 fill_opacity=1.0,
                 popup=f"{b_tag} | {pg['herd_id']} ({pg['herder_name']}) @ {pg['timestamp']}"
+            ).add_to(ctrl_map)
+        except Exception:
+            pass
+
+
+    st.divider()
+    st.subheader("🎯 Active Cow-Pursuit & Coat-Color Auto-Marking System")
+    st.caption("Automatically extracts intruding cow coat color from farm camera/drone photos, assigns a persistent Digital Pursuit Mark, and tracks every movement until security intercepts the animal.")
+
+    if os.path.exists("pursuits.csv"):
+        pursuits_df = pd.read_csv("pursuits.csv", dtype=str).fillna("")
+    else:
+        pursuits_df = pd.DataFrame(columns=[
+            "mark_id", "status", "color_hex", "farm_id", "coat_signature",
+            "entry_time", "entry_lat", "entry_lon", "last_seen_time",
+            "last_lat", "last_lon", "trail_json", "security_notes"
+        ])
+        pursuits_df.to_csv("pursuits.csv", index=False)
+
+    p_tab1, p_tab2 = st.tabs(["📸 1. Auto-Mark Intruding Cow (Coat Color AI)", "🚓 2. Live Pursuit & Security Interception"])
+
+    with p_tab1:
+        st.write("**Detect & Assign Persistent Tracking Mark When Cow Enters Farm:**")
+        cow_img_file = st.file_uploader("Upload Farm Camera / Drone Intrusion Photo *", type=["jpg", "jpeg", "png"], key="pursuit_img")
+        detected_coat = "Red/Brown Bororo Coat | White:18% Red/Brown:64% Dark:18%"
+        if cow_img_file:
+            pil_c = Image.open(cow_img_file)
+            st.image(pil_c, caption="Intruding Animal Frame", width=260)
+            detected_coat = analyze_cow_coat(pil_c)
+            st.success(f"🧬 Auto-Detected Coat Color Profile: **{detected_coat}**")
+
+        with st.form("create_pursuit_mark_form"):
+            m_farm = st.selectbox("Breached Farm ID:", df["farm_id"].tolist(), key="m_farm_sel")
+            m_coat = st.text_input("Extracted Coat Color & Body Mark Signature:", value=detected_coat)
+            m_color = st.color_picker("Assign Pursuit Tracking Beacon Color:", value="#FF0055")
+            m_lat = st.number_input("Farm Entry Latitude:", value=9.302500, format="%.6f", key="m_lat_in")
+            m_lon = st.number_input("Farm Entry Longitude:", value=8.983500, format="%.6f", key="m_lon_in")
+            if st.form_submit_button("🎯 Lock Digital Mark & Start Security Pursuit"):
+                mark_id = f"MARK-{len(pursuits_df)+1:03d}"
+                now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                init_trail = json.dumps([[round(m_lat, 6), round(m_lon, 6)]])
+                new_p = pd.DataFrame([{
+                    "mark_id": mark_id,
+                    "status": "ACTIVE PURSUIT",
+                    "color_hex": m_color,
+                    "farm_id": m_farm,
+                    "coat_signature": m_coat.strip(),
+                    "entry_time": now_str,
+                    "entry_lat": f"{m_lat:.6f}",
+                    "entry_lon": f"{m_lon:.6f}",
+                    "last_seen_time": now_str,
+                    "last_lat": f"{m_lat:.6f}",
+                    "last_lon": f"{m_lon:.6f}",
+                    "trail_json": init_trail,
+                    "security_notes": "Intrusion detected; pursuit beacon active"
+                }])
+                pursuits_df = pd.concat([pursuits_df, new_p], ignore_index=True)
+                pursuits_df.to_csv("pursuits.csv", index=False)
+                st.error(f"🚨 **{mark_id}** LOCKED ON ANIMAL ({m_coat}) — Tracking active until security reaches the cow!")
+                st.rerun()
+
+    with p_tab2:
+        active_p = pursuits_df[pursuits_df["status"] == "ACTIVE PURSUIT"]
+        if active_p.empty:
+            st.success("✅ No active cow pursuits right now. All marked intruders have been intercepted.")
+        else:
+            st.error(f"🚨 {len(active_p)} Active Marked Cow(s) Being Tracked:")
+            st.dataframe(active_p[["mark_id", "farm_id", "color_hex", "coat_signature", "last_seen_time", "last_lat", "last_lon", "security_notes"]])
+
+            with st.form("update_pursuit_form"):
+                sel_mark = st.selectbox("Select Marked Cow to Update / Intercept:", active_p["mark_id"].tolist())
+                upd_lat = st.number_input("New Sighting / Drone / Camera Latitude:", value=9.307500, format="%.6f", key="upd_lat")
+                upd_lon = st.number_input("New Sighting / Drone / Camera Longitude:", value=8.988500, format="%.6f", key="upd_lon")
+                upd_action = st.radio("Pursuit Status:", ["📡 Update Live Location (Still Moving)", "✅ Intercepted & Recovered by Security"], horizontal=True)
+                upd_note = st.text_input("Ranger / Security Team Update:", value="Spotted moving along stream corridor; patrol closing in")
+
+                if st.form_submit_button("🚓 Update Pursuit Track"):
+                    idx_p = pursuits_df[pursuits_df["mark_id"] == sel_mark].index[0]
+                    old_trail = json.loads(pursuits_df.at[idx_p, "trail_json"])
+                    old_trail.append([round(upd_lat, 6), round(upd_lon, 6)])
+                    pursuits_df.at[idx_p, "trail_json"] = json.dumps(old_trail)
+                    pursuits_df.at[idx_p, "last_lat"] = f"{upd_lat:.6f}"
+                    pursuits_df.at[idx_p, "last_lon"] = f"{upd_lon:.6f}"
+                    pursuits_df.at[idx_p, "last_seen_time"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    pursuits_df.at[idx_p, "security_notes"] = upd_note.strip()
+                    if "Intercepted" in upd_action:
+                        pursuits_df.at[idx_p, "status"] = "INTERCEPTED"
+                    pursuits_df.to_csv("pursuits.csv", index=False)
+                    st.success(f"Updated **{sel_mark}**!")
+                    st.rerun()
+
+    # Plot active & intercepted pursuit tracks on Control Room satellite map
+    for _, pr in pursuits_df.iterrows():
+        try:
+            t_pts = json.loads(pr["trail_json"])
+            p_col = pr["color_hex"]
+            if len(t_pts) >= 2:
+                folium.PolyLine(
+                    t_pts,
+                    color=p_col,
+                    weight=6,
+                    popup=f"🎯 {pr['mark_id']} ({pr['status']}) — {pr['coat_signature']}"
+                ).add_to(ctrl_map)
+            folium.CircleMarker(
+                location=[float(pr["last_lat"]), float(pr["last_lon"])],
+                radius=12,
+                color="#000000",
+                weight=3,
+                fill=True,
+                fill_color=p_col,
+                fill_opacity=1.0,
+                popup=f"🎯 {pr['mark_id']} [{pr['status']}] | {pr['coat_signature']} | {pr['security_notes']}"
             ).add_to(ctrl_map)
         except Exception:
             pass

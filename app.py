@@ -35,6 +35,18 @@ def is_strong_password(pw: str):
         return False, "Include at least 1 number (0-9)."
     return True, ""
 
+def point_in_polygon(lat, lon, poly):
+    inside = False
+    n = len(poly)
+    j = n - 1
+    for i in range(n):
+        yi, xi = float(poly[i][0]), float(poly[i][1])
+        yj, xj = float(poly[j][0]), float(poly[j][1])
+        if ((xi > lon) != (xj > lon)) and (lat < (yj - yi) * (lon - xi) / (xj - xi + 1e-12) + yi):
+            inside = not inside
+        j = i
+    return inside
+
 def get_poly_coords(row):
     raw_poly = str(row.get("polygon_json", "")).strip()
     if raw_poly and raw_poly.lower() != "nan":
@@ -264,6 +276,181 @@ elif st.session_state.auth_role == "admin":
                 popup=f"Traced Night Camp ({camp['distance_km']} km)",
                 icon=folium.Icon(color="blue", icon="home")
             ).add_to(ctrl_map)
+
+
+    st.divider()
+    st.subheader("🐄 Mixed-Herd Forensics & Color-Coded Geofence Tracker")
+    st.caption("Permanent color IDs, GPS polygon breach matching, exit-trail split tracking, and biometric muzzle/dung evidence so offending herds remain unmistakable even after mixing.")
+
+    HERD_PALETTE = ["#FF00FF", "#00FFFF", "#FF8800", "#FFFF00", "#9D00FF", "#FF1493", "#00FF7F", "#1E90FF"]
+
+    if os.path.exists("herds.csv"):
+        herds_df = pd.read_csv("herds.csv", dtype=str).fillna("")
+    else:
+        herds_df = pd.DataFrame([{
+            "herd_id": "HERD-01",
+            "herder_name": "Musa Abdullahi",
+            "phone": "08051112233",
+            "collar_id": "COL-101",
+            "color_hex": "#FF00FF",
+            "camp_lat": "9.3150",
+            "camp_lon": "8.9950",
+            "coat_brand_id": "70% White Fulani / Red Bororo mix; double left ear notch; hip brand M-7",
+            "forensic_notes": "Baseline registered herd in Bokkos Ward"
+        }])
+        herds_df.to_csv("herds.csv", index=False)
+
+    if os.path.exists("herd_pings.csv"):
+        pings_df = pd.read_csv("herd_pings.csv", dtype=str).fillna("")
+    else:
+        pings_df = pd.DataFrame(columns=[
+            "ping_id", "timestamp", "herd_id", "herder_name", "color_hex",
+            "lat", "lon", "breached_farm_id", "breached_owner", "forensic_evidence"
+        ])
+        pings_df.to_csv("herd_pings.csv", index=False)
+
+    if os.path.exists("trails.csv"):
+        trails_df = pd.read_csv("trails.csv", dtype=str).fillna("")
+    else:
+        trails_df = pd.DataFrame(columns=[
+            "trail_id", "timestamp", "herd_id", "color_hex", "farm_id",
+            "farm_lat", "farm_lon", "split_lat", "split_lon", "camp_lat", "camp_lon", "notes"
+        ])
+        trails_df.to_csv("trails.csv", index=False)
+
+    h_tab1, h_tab2, h_tab3, h_tab4 = st.tabs([
+        "🎨 1. Herd Color & Biometric IDs",
+        "📍 2. Geofence Breach & Forensics",
+        "🛰️ 3. Exit-Trail Split Tracker",
+        "🚨 4. Master Breach Audit Log"
+    ])
+
+    with h_tab1:
+        st.write("**Color-Coded Herd Registry (Permanent Visual & Biometric Fingerprints):**")
+        st.dataframe(herds_df)
+
+        with st.expander("➕ Register New Herd & Assign Permanent Color ID"):
+            next_hid = f"HERD-{len(herds_df)+1:02d}"
+            default_col = HERD_PALETTE[len(herds_df) % len(HERD_PALETTE)]
+            with st.form("register_herd_form"):
+                st.info(f"🆔 Assigned Herd ID: **{next_hid}**")
+                h_owner = st.text_input("Herder / Ardo Full Name *")
+                h_phone = st.text_input("Herder Phone Number *")
+                h_collar = st.text_input("GPS Collar / Tag ID (or 'Uncollared')", value=f"COL-{100+len(herds_df)+1}")
+                h_color = st.color_picker("Assign Permanent Tracking Color *", value=default_col)
+                h_clat = st.text_input("Night Camp Latitude *", value="9.3150")
+                h_clon = st.text_input("Night Camp Longitude *", value="8.9950")
+                h_marks = st.text_input("Coat Ratio, Horn Shape, Ear Notch & Brand Mark *", placeholder="e.g., White Fulani, lyre horns, left ear V-cut, hip brand K2")
+                h_notes = st.text_input("Muzzle Nose-Print / Baseline Notes", value="Verified herd profile")
+
+                if st.form_submit_button("✅ Save Herd & Lock Color ID"):
+                    if not h_owner.strip() or not h_marks.strip():
+                        st.error("Enter Herder Name and Physical/Brand Identifiers.")
+                    else:
+                        new_h = pd.DataFrame([{
+                            "herd_id": next_hid,
+                            "herder_name": h_owner.strip(),
+                            "phone": h_phone.strip(),
+                            "collar_id": h_collar.strip(),
+                            "color_hex": h_color,
+                            "camp_lat": h_clat.strip(),
+                            "camp_lon": h_clon.strip(),
+                            "coat_brand_id": h_marks.strip(),
+                            "forensic_notes": h_notes.strip()
+                        }])
+                        herds_df = pd.concat([herds_df, new_h], ignore_index=True)
+                        herds_df.to_csv("herds.csv", index=False)
+                        st.success(f"🎉 {next_hid} ({h_owner}) registered with permanent color {h_color}!")
+                        st.rerun()
+
+    with h_tab2:
+        st.write("**Automatic Point-in-Polygon Geofence Check & Physical Forensics:**")
+        herd_choices = {f"{r['herd_id']} — {r['herder_name']} ({r['collar_id']})": r for _, r in herds_df.iterrows()}
+        with st.form("log_ping_form"):
+            sel_label = st.selectbox("Select Herd / Collar:", list(herd_choices.keys()))
+            p_lat = st.number_input("Observed / Collar Latitude", value=9.302500, format="%.6f")
+            p_lon = st.number_input("Observed / Collar Longitude", value=8.983500, format="%.6f")
+            p_time = st.text_input("Timestamp of Intrusion / Ping", value=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            p_evidence = st.multiselect(
+                "Forensic & Biometric Evidence Collected:",
+                [
+                    "GPS Collar Inside Farm Polygon",
+                    "Fresh Potato/Maize Crop Residue in Dung",
+                    "Hoof Soil/Mud Transfer Match",
+                    "Exit Trail Split-Point Traced",
+                    "Cattle Muzzle Nose-Print Photo Matched",
+                    "Brand / Ear-Notch Sighted at Camp"
+                ],
+                default=["GPS Collar Inside Farm Polygon"]
+            )
+            if st.form_submit_button("🔍 Run Geofence Check & Record"):
+                h_row = herd_choices[sel_label]
+                breached_id = "NONE"
+                breached_owner = "Outside Registered Farms"
+                for _, f_row in df.iterrows():
+                    f_poly = get_poly_coords(f_row)
+                    if point_in_polygon(p_lat, p_lon, f_poly):
+                        breached_id = str(f_row["farm_id"])
+                        breached_owner = str(f_row["owner"])
+                        break
+
+                new_ping = pd.DataFrame([{
+                    "ping_id": f"PING-{len(pings_df)+1:03d}",
+                    "timestamp": p_time.strip(),
+                    "herd_id": h_row["herd_id"],
+                    "herder_name": h_row["herder_name"],
+                    "color_hex": h_row["color_hex"],
+                    "lat": f"{p_lat:.6f}",
+                    "lon": f"{p_lon:.6f}",
+                    "breached_farm_id": breached_id,
+                    "breached_owner": breached_owner,
+                    "forensic_evidence": "; ".join(p_evidence)
+                }])
+                pings_df = pd.concat([pings_df, new_ping], ignore_index=True)
+                pings_df.to_csv("herd_pings.csv", index=False)
+
+                if breached_id != "NONE":
+                    st.error(f"🚨 GEOFENCE BREACH CONFIRMED! {h_row['herd_id']} ({h_row['herder_name']}) entered Farm **{breached_id}** ({breached_owner}) at {p_time} — permanently color-tagged {h_row['color_hex']} even after mixing with other herds!")
+                else:
+                    st.info(f"✅ Coordinate logged for {h_row['herd_id']} (outside farm polygons).")
+
+        with st.expander("📸 Upload Muzzle Nose-Print / Dung Crop-Residue / Hoof Evidence Photo"):
+            ev_herd = st.selectbox("Link Photo to Herd:", list(herd_choices.keys()), key="ev_herd_sel")
+            ev_photo = st.file_uploader("Upload or Capture Forensic Photo", type=["jpg", "jpeg", "png"])
+            if ev_photo and st.button("💾 Save Forensic Photo"):
+                os.makedirs("forensics", exist_ok=True)
+                hid_clean = herd_choices[ev_herd]["herd_id"]
+                fpath = f"forensics/{hid_clean}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+                with open(fpath, "wb") as out_f:
+                    out_f.write(ev_photo.getbuffer())
+                st.success(f"Forensic photo saved & permanently indexed under {hid_clean}!")
+
+    with h_tab3:
+        st.write("**Satellite NDVI / Hoof Exit-Trail & Split-Point Tracker (Isolates Offending Herd Before Merge):**")
+        st.dataframe(trails_df)
+        with st.expander("➕ Log Exit Trail & Split Junction"):
+            with st.form("log_trail_form"):
+                t_herd_lbl = st.selectbox("Offending Herd:", list(herd_choices.keys()), key="t_herd_sel")
+                t_farm_id = st.selectbox("Damaged Farm ID:", df["farm_id"].tolist())
+                t_flat = st.number_input("Farm Exit Latitude", value=9.302500, format="%.6f")
+                t_flon = st.number_input("Farm Exit Longitude", value=8.983500, format="%.6f")
+                t_slat = st.number_input("Split-Point Junction Latitude (Where Herd Joined Main Track)", value=9.308000, format="%.6f")
+
+    for _, pg in pings_df.iterrows():
+        try:
+            b_tag = f"🚨 BREACH: {pg['breached_farm_id']} ({pg['breached_owner']})" if pg["breached_farm_id"] != "NONE" else "Transit Ping"
+            folium.CircleMarker(
+                location=[float(pg["lat"]), float(pg["lon"])],
+                radius=11 if pg["breached_farm_id"] != "NONE" else 6,
+                color="#FFFFFF",
+                weight=2,
+                fill=True,
+                fill_color=pg["color_hex"],
+                fill_opacity=1.0,
+                popup=f"{b_tag} | {pg['herd_id']} ({pg['herder_name']}) @ {pg['timestamp']}"
+            ).add_to(ctrl_map)
+        except Exception:
+            pass
 
     st.components.v1.html(ctrl_map._repr_html_(), height=400)
 

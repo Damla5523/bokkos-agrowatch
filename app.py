@@ -1,4 +1,23 @@
 import streamlit as st
+from streamlit_gsheets import GSheetsConnection
+
+def load_farms():
+    try:
+        conn = st.connection("gsheets", type=GSheetsConnection)
+        data = conn.read(worksheet="farms", ttl=0).dropna(how="all")
+        if not data.empty:
+            return data.astype(str)
+    except Exception:
+        pass
+    return pd.read_csv("farms.csv", dtype={"username": str, "phone": str, "password_hash": str})
+
+def save_farms(data):
+    data.to_csv("farms.csv", index=False)
+    try:
+        conn = st.connection("gsheets", type=GSheetsConnection)
+        conn.update(worksheet="farms", data=data)
+    except Exception:
+        pass
 import pandas as pd
 import folium
 import datetime
@@ -237,7 +256,7 @@ if st.session_state.auth_role == "farmer":
                         "polygon_json": json.dumps(new_pts)
                     }])
                     df = pd.concat([df, extra_row], ignore_index=True)
-                    df.to_csv("farms.csv", index=False)
+                    save_farms(df)
                     st.session_state.walked_points = []
                     st.success(f"🎉 Farm {next_id} added to your account!")
                     st.rerun()
@@ -639,7 +658,7 @@ else:
                         st.error("❌ Passwords do not match.")
                     else:
                         df.loc[idx, "password_hash"] = hash_password(npw1)
-                        df.to_csv("farms.csv", index=False)
+                        save_farms(df)
                         st.success("✅ Password reset! Sign in above.")
 
     elif "Sign-Up" in mode:
@@ -715,7 +734,7 @@ else:
                         "polygon_json": json.dumps(pts)
                     }])
                     df = pd.concat([df, new_row], ignore_index=True)
-                    df.to_csv("farms.csv", index=False)
+                    save_farms(df)
                     st.session_state.walked_points = []
                     st.session_state.auth_role = "farmer"
                     st.session_state.farmer_login_id = uname

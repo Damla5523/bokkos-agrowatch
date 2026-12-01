@@ -217,7 +217,7 @@ else:
         horizontal=True
     )
 
-    if mode == "🏡 Farmer Sign In":
+    if "Sign In" in mode:
         st.subheader("Farmer Portal — Sign In")
         with st.form("farmer_login_form"):
             login_id = st.text_input(

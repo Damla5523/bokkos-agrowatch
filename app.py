@@ -251,5 +251,4 @@ else:
 
                 if st.form_submit_button("🔄 Reset My Password"):
                     ok_pw, msg_pw = is_strong_password(npw1)
-                    vil_col = df["village"].astype(str).
-
+                    vil_col = df["village"].astype(str).str.strip().str.lower()

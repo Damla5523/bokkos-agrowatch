@@ -1,12 +1,18 @@
 import streamlit as st
-from streamlit_gsheets import GSheetsConnection
+import gspread
+
+def get_gsheet_ws():
+    creds = dict(st.secrets["connections"]["gsheets"])
+    sheet_url = creds.pop("spreadsheet")
+    gc = gspread.service_account_from_dict(creds)
+    return gc.open_by_url(sheet_url).worksheet("farms")
 
 def load_farms():
     try:
-        conn = st.connection("gsheets", type=GSheetsConnection)
-        data = conn.read(worksheet="farms", ttl=0).dropna(how="all")
-        if not data.empty:
-            return data.astype(str)
+        ws = get_gsheet_ws()
+        rows = ws.get_all_records()
+        if rows:
+            return pd.DataFrame(rows).astype(str)
     except Exception:
         pass
     return pd.read_csv("farms.csv", dtype={"username": str, "phone": str, "password_hash": str})
@@ -14,8 +20,10 @@ def load_farms():
 def save_farms(data):
     data.to_csv("farms.csv", index=False)
     try:
-        conn = st.connection("gsheets", type=GSheetsConnection)
-        conn.update(worksheet="farms", data=data)
+        ws = get_gsheet_ws()
+        ws.clear()
+        clean_df = data.fillna("").astype(str)
+        ws.update([clean_df.columns.tolist()] + clean_df.values.tolist())
     except Exception:
         pass
 import pandas as pd

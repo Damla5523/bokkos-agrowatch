@@ -611,6 +611,22 @@ elif st.session_state.auth_role == "admin":
             ).add_to(ctrl_map)
         except Exception:
             pass
+    st.divider()
+    st.subheader("📸 Field & Livestock Photo Evidence Gallery")
+    st.caption("All geo-tagged intrusion photos submitted by farmers and forensic photos saved by rangers.")
+
+    import glob
+    ev_files = sorted(glob.glob("evidence/*.jpg") + glob.glob("forensics/*.jpg"), reverse=True)
+    if not ev_files:
+        st.info("No photos submitted yet. When a farmer snaps an evidence photo from their dashboard, it appears right here.")
+    else:
+        cols = st.columns(2)
+        for idx_img, img_path in enumerate(ev_files):
+            fname = os.path.basename(img_path)
+            farm_tag = fname.split("_")[0]
+            with cols[idx_img % 2]:
+                st.image(img_path, caption=f"Farm/Herd: {farm_tag} | File: {fname}", use_container_width=True)
+
 
     st.components.v1.html(ctrl_map._repr_html_(), height=400)
 
